@@ -1,0 +1,13 @@
+# Copias y temporales
+*.bak
+*.orig
+*.swp
+*~
+error_output.txt
+# Sistemas operativos
+.DS_Store
+Thumbs.db
+desktop.ini
+# Editores
+.vscode/
+.idea/

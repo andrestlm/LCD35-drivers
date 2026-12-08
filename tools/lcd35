@@ -1,0 +1,229 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# LCD35 drivers - https://github.com/andrestlm/LCD35-drivers
+# lcd35 - gestión de la pantalla 3,5" SPI (ILI9486 + XPT2046)
+# Se instala en /usr/local/sbin/lcd35 con install.sh
+
+set -uo pipefail
+for d in /usr/local/lib/lcd35 "$(dirname "$(readlink -f "$0")")/../lib"; do
+    [ -f "$d/common.sh" ] && { . "$d/common.sh"; break; }
+done
+command -v detect_system >/dev/null || { echo "No encuentro common.sh" >&2; exit 1; }
+
+usage() {
+cat <<'TXT'
+Uso: lcd35 <orden> [argumentos]
+
+  status              Estado del driver, framebuffer, táctil y configuración
+  rotate 0|90|180|270 Gira la pantalla y el táctil (pide reiniciar)       [sudo]
+  off                 Pone la pantalla en negro (ver nota sobre la luz)
+  on                  Vuelve a mostrar la imagen
+  timeout SEG         Pone en negro tras SEG segundos sin uso (0 = nunca) [sudo]
+  hdmi                El escritorio vuelve a salir por HDMI              [sudo]
+  lcd                 El escritorio sale por la pantalla de 3,5"         [sudo]
+  test                Pinta ruido en la pantalla para probar el hardware [sudo]
+  calibrate           Calibra el táctil con xinput_calibrator (experimental)
+  matrix "a b c d e f 0 0 1"  Fija a mano la matriz del táctil          [sudo]
+  uninstall           Desinstala todo y restaura la configuración        [sudo]
+
+Nota: esta pantalla no tiene la retroiluminación conectada a ningún GPIO,
+así que la luz no se puede apagar por software. "off" deja la imagen en negro.
+TXT
+}
+
+restart_dm() {
+    detect_system
+    if [ "$DM" != "ninguno" ]; then
+        c_info "Reiniciando el escritorio ($DM)..."
+        systemctl restart "$DM"
+    else
+        c_warn "No hay gestor gráfico activo; el cambio se verá al arrancar el escritorio."
+    fi
+}
+
+cmd_status() {
+    detect_system
+    echo "== lcd35 $LCD35_VERSION =="
+    print_system
+    echo "  Rotación guardada:   $(state_get ROTACION || true)"
+    echo "  Escritorio en:       $(state_get ESCRITORIO || echo '?')"
+    echo
+    if [ -n "$CONFIG_TXT" ] && grep -qF "$LCD35_MARK_BEGIN" "$CONFIG_TXT"; then
+        c_ok "config.txt tiene el bloque lcd35:"
+        sed -n "/^# >>> lcd35/,/^# <<< lcd35/p" "$CONFIG_TXT" | sed 's/^/      /'
+    else
+        c_warn "config.txt NO tiene el bloque lcd35"
+    fi
+    [ -f "$OVERLAYS_DIR/mhs35.dtbo" ] && c_ok "Overlay $OVERLAYS_DIR/mhs35.dtbo" || c_warn "Falta $OVERLAYS_DIR/mhs35.dtbo"
+    if [ -d /sys/module/fb_ili9486 ]; then c_ok "Módulo fb_ili9486 cargado"; else c_warn "Módulo fb_ili9486 NO cargado"; fi
+    if [ -d /sys/module/ads7846 ]; then c_ok "Módulo ads7846 (táctil) cargado"; else c_warn "Módulo ads7846 NO cargado"; fi
+    local fb; fb="$(find_lcd_fb || true)"
+    if [ -n "$fb" ]; then
+        c_ok "Framebuffer de la pantalla: $fb ($(cat /sys/class/graphics/$(basename "$fb")/virtual_size 2>/dev/null))"
+    else
+        c_warn "No hay framebuffer fb_ili9486 (¿has reiniciado? mira: dmesg | grep -i -E 'fbtft|ili9486')"
+    fi
+    [ -e "$LCD35_FBLINK" ] && c_ok "Enlace $LCD35_FBLINK -> $(readlink -f "$LCD35_FBLINK")"
+    if grep -q "ADS7846" /proc/bus/input/devices 2>/dev/null; then c_ok "Táctil detectado como dispositivo de entrada"; else c_warn "Táctil no detectado"; fi
+    [ -f "$LCD35_XORG" ] && c_ok "Xorg configurado para la pantalla ($LCD35_XORG)"
+    [ -f "$LCD35_XORG_OFF" ] && c_info "Xorg en modo HDMI (configuración de la pantalla desactivada)"
+    if [ -n "${XDG_SESSION_TYPE:-}" ]; then echo "  Sesión actual: $XDG_SESSION_TYPE"; fi
+}
+
+cmd_rotate() {
+    need_root
+    local rot="${1:-}"
+    case "$rot" in 0|90|180|270) ;; *) die "Uso: sudo lcd35 rotate 0|90|180|270" ;; esac
+    detect_system
+    [ -n "$CONFIG_TXT" ] || die "No encuentro config.txt"
+    backup_file "$CONFIG_TXT"
+    backup_file "$LCD35_TOUCH"
+    config_write_block "$rot" "$(state_get VELOCIDAD || true)"
+    write_touch_conf "$rot"
+    state_set ROTACION "$rot"
+    c_ok "Rotación cambiada a $rot (pantalla y táctil)."
+    echo "   La rotación del driver se aplica al arrancar: sudo reboot"
+}
+
+cmd_off() {
+    if pgrep -x Xorg >/dev/null 2>&1 || pgrep -f 'Xorg|X :0' >/dev/null 2>&1; then
+        x_run xset s noexpose >/dev/null 2>&1
+        x_run xset s blank >/dev/null 2>&1
+        if x_run xset s activate; then
+            c_ok "Pantalla en negro. Toca la pantalla, mueve el ratón o usa 'lcd35 on' para volver."
+            return
+        fi
+        c_warn "No pude hablar con el escritorio X; pruebo a pintar en negro el framebuffer."
+    fi
+    local fb; fb="$(find_lcd_fb)" || die "No encuentro el framebuffer de la pantalla."
+    need_root
+    # Ocultar el cursor de la consola y pintar negro
+    for t in /dev/tty1; do printf '\033[?25l' > "$t" 2>/dev/null || true; done
+    dd if=/dev/zero of="$fb" bs=1k count=$(( $(cat /sys/class/graphics/$(basename "$fb")/virtual_size | tr ',' '*') * 2 / 1024 + 1 )) 2>/dev/null || true
+    c_ok "Framebuffer $fb en negro (la consola lo repintará al escribir en ella)."
+}
+
+cmd_on() {
+    if x_run xset s reset 2>/dev/null; then
+        c_ok "Imagen restaurada."
+    else
+        for t in /dev/tty1; do printf '\033[?25h' > "$t" 2>/dev/null || true; done
+        command -v chvt >/dev/null && [ "$(id -u)" -eq 0 ] && { chvt 2; chvt 1; }
+        c_ok "Consola restaurada."
+    fi
+}
+
+cmd_timeout() {
+    need_root
+    local s="${1:-}"
+    [[ "$s" =~ ^[0-9]+$ ]] || die "Uso: sudo lcd35 timeout SEGUNDOS (0 = nunca)"
+    mkdir -p "$(dirname "$LCD35_AUTOSTART")"
+    if [ "$s" = 0 ]; then
+        cat > "$LCD35_AUTOSTART" <<TXT
+[Desktop Entry]
+Type=Application
+Name=lcd35: sin apagado automático
+Exec=sh -c "xset s off; xset -dpms"
+NoDisplay=true
+TXT
+        x_run sh -c "xset s off; xset -dpms" 2>/dev/null || true
+        c_ok "La pantalla ya no se pondrá en negro sola."
+    else
+        cat > "$LCD35_AUTOSTART" <<TXT
+[Desktop Entry]
+Type=Application
+Name=lcd35: negro tras $s s
+Exec=sh -c "xset s $s $s; xset s blank; xset s noexpose; xset -dpms"
+NoDisplay=true
+TXT
+        x_run sh -c "xset s $s $s; xset s blank; xset s noexpose; xset -dpms" 2>/dev/null || true
+        c_ok "La pantalla se pondrá en negro tras $s s sin uso (se guarda para próximos arranques)."
+    fi
+    state_set TIMEOUT "$s"
+}
+
+cmd_hdmi() {
+    need_root
+    if [ -f "$LCD35_XORG" ]; then
+        mv -f "$LCD35_XORG" "$LCD35_XORG_OFF"
+        state_set ESCRITORIO hdmi
+        c_ok "El escritorio saldrá por HDMI."
+        restart_dm
+    else
+        c_info "Ya estaba en HDMI."
+    fi
+}
+
+cmd_lcd() {
+    need_root
+    if [ -f "$LCD35_XORG_OFF" ]; then
+        mv -f "$LCD35_XORG_OFF" "$LCD35_XORG"
+    elif [ ! -f "$LCD35_XORG" ]; then
+        write_udev_rule; write_xorg_conf
+        [ -f "$LCD35_TOUCH" ] || write_touch_conf "$(state_get ROTACION || echo 90)"
+    fi
+    state_set ESCRITORIO lcd
+    c_ok "El escritorio saldrá por la pantalla de 3,5\"."
+    restart_dm
+}
+
+cmd_test() {
+    need_root
+    local fb; fb="$(find_lcd_fb)" || die "No hay framebuffer fb_ili9486. ¿Has reiniciado tras instalar?"
+    c_info "Pintando ruido en $fb durante 3 segundos..."
+    for _ in 1 2 3; do cat /dev/urandom > "$fb" 2>/dev/null; sleep 1; done
+    c_ok "Si has visto 'nieve' de colores, la pantalla funciona."
+}
+
+cmd_matrix() {
+    need_root
+    local m="${1:-}"
+    [ "$(echo "$m" | wc -w)" -eq 9 ] || die 'Uso: sudo lcd35 matrix "a b c d e f 0 0 1"'
+    write_touch_conf "$(state_get ROTACION || echo '?')" "$m"
+    state_set MATRIZ "\"$m\""
+    x_run xinput set-prop "ADS7846 Touchscreen" "libinput Calibration Matrix" $m 2>/dev/null \
+        && c_ok "Matriz aplicada ya y guardada." || c_ok "Matriz guardada (se aplicará al reiniciar el escritorio)."
+}
+
+cmd_calibrate() {
+    command -v xinput >/dev/null || die "Falta xinput: sudo apt install xinput"
+    if ! command -v xinput_calibrator >/dev/null; then
+        die "Falta xinput_calibrator: sudo apt install xinput-calibrator"
+    fi
+    local dev="ADS7846 Touchscreen" out line minx maxx miny maxy swap Xmin Xmax Ymin Ymax
+    x_run xinput set-prop "$dev" "libinput Calibration Matrix" 1 0 0 0 1 0 0 0 1 \
+        || die "No puedo acceder al táctil en el escritorio (¿estás en la sesión gráfica?)."
+    c_info "Toca las cruces que aparecen en la pantalla..."
+    out="$(x_run xinput_calibrator -v --device "$dev" --output-type xorg.conf.d 2>&1)" || die "Calibración cancelada."
+    line="$(echo "$out" | grep -m1 'current calibration values')"
+    Xmin="$(echo "$line" | sed -n 's/.*min_x=\([0-9-]*\).*/\1/p')"; Xmax="$(echo "$line" | sed -n 's/.*max_x=\([0-9-]*\).*/\1/p')"
+    Ymin="$(echo "$line" | sed -n 's/.*min_y=\([0-9-]*\).*/\1/p')"; Ymax="$(echo "$line" | sed -n 's/.*max_y=\([0-9-]*\).*/\1/p')"
+    read -r minx maxx miny maxy <<<"$(echo "$out" | sed -n 's/.*"Calibration"[[:space:]]*"\([^"]*\)".*/\1/p' | tail -n1)"
+    swap="$(echo "$out" | sed -n 's/.*"SwapAxes"[[:space:]]*"\([01]\)".*/\1/p' | tail -n1)"
+    [ -n "${minx:-}" ] && [ -n "${Xmax:-}" ] || { echo "$out"; die "No he podido leer el resultado; usa 'lcd35 matrix'."; }
+    local m
+    m="$(awk -v a="$minx" -v b="$maxx" -v c="$miny" -v d="$maxy" -v s="${swap:-0}" \
+            -v X0="$Xmin" -v X1="$Xmax" -v Y0="$Ymin" -v Y1="$Ymax" 'BEGIN{
+        sx=(X1-X0)/(b-a); ox=(X0-a)/(b-a);
+        sy=(Y1-Y0)/(d-c); oy=(Y0-c)/(d-c);
+        if (s==1) printf "0 %.4f %.4f %.4f 0 %.4f 0 0 1", sx, ox, sy, oy;
+        else      printf "%.4f 0 %.4f 0 %.4f %.4f 0 0 1", sx, ox, sy, oy; }')"
+    c_info "Matriz calculada: $m"
+    if [ "$(id -u)" -eq 0 ]; then cmd_matrix "$m"; else sudo "$LCD35_BIN" matrix "$m"; fi
+}
+
+case "${1:-}" in
+    status|"") cmd_status ;;
+    rotate)    cmd_rotate "${2:-}" ;;
+    off)       cmd_off ;;
+    on)        cmd_on ;;
+    timeout)   cmd_timeout "${2:-}" ;;
+    hdmi)      cmd_hdmi ;;
+    lcd)       cmd_lcd ;;
+    test)      cmd_test ;;
+    matrix)    cmd_matrix "${2:-}" ;;
+    calibrate) cmd_calibrate ;;
+    uninstall) need_root; exec /usr/local/lib/lcd35/uninstall.sh "${@:2}" ;;
+    -h|--help|help) usage ;;
+    *) usage; exit 1 ;;
+esac
