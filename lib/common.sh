@@ -5,7 +5,7 @@
 # Pantalla 3,5" SPI ILI9486 + XPT2046 (MHS35) en Raspberry Pi (probado para Pi 5)
 # Sistemas: Raspberry Pi OS (Bookworm/Trixie) y Kali Linux ARM.
 
-LCD35_VERSION="1.1.2"
+LCD35_VERSION="1.1.0"
 LCD35_ETC="/etc/lcd35"
 LCD35_STATE="$LCD35_ETC/estado.conf"
 LCD35_BACKUPS="/var/backups/lcd35"
