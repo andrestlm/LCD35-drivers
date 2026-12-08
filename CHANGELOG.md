@@ -1,5 +1,8 @@
 # Cambios
 
+## 1.1.2 - 2026-12-08
+- Arreglado: `lcd35 status` avisaba de errores de Xorg por la línea de leyenda del log.
+
 ## 1.1.1 - 2026-12-08
 - Arreglado: Xorg fallaba con "No devices detected" porque el driver fbdev no
   acepta el enlace `/dev/fb_lcd35`. Ahora se usa el `/dev/fbN` real y se

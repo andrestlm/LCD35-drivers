@@ -97,9 +97,9 @@ cmd_status() {
         [ -f "$(dm_dropin_path "$DM")" ] && c_ok "$DM espera a la pantalla al arrancar" || c_warn "$DM no espera a la pantalla (reinstala para añadirlo)"
     fi
     if [ -r /var/log/Xorg.0.log ]; then
-        if grep -q '(EE)' /var/log/Xorg.0.log; then
+        if grep -qE '^\[ *[0-9.]+\] \(EE\)' /var/log/Xorg.0.log; then
             c_warn "Errores en /var/log/Xorg.0.log:"
-            grep '(EE)' /var/log/Xorg.0.log | grep -v 'Unknown\|(WW)' | head -n 8 | sed 's/^/      /'
+            grep -E '^\[ *[0-9.]+\] \(EE\)' /var/log/Xorg.0.log | head -n 8 | sed 's/^/      /'
         else
             c_ok "Xorg sin errores (/var/log/Xorg.0.log)"
         fi
