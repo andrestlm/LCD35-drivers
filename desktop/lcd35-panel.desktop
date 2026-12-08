@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Pantalla LCD 3,5"
+Name[en]=3.5" LCD screen
+Comment=Rotar, poner en negro o cambiar a HDMI la pantalla SPI de 3,5"
+Comment[en]=Rotate, blank or switch to HDMI the 3.5" SPI screen
+Exec=lcd35-panel
+Icon=video-display
+Terminal=false
+Categories=Settings;HardwareSettings;X-XFCE-SettingsDialog;X-XFCE-HardwareSettings;
+Keywords=lcd;pantalla;screen;rotate;rotar;touch;táctil;

@@ -52,7 +52,9 @@ if [ "$CONSOLA" = 1 ] && [ -f "$CMDLINE_TXT" ]; then
     run sed -i 's/ fbcon=map:1//' "$CMDLINE_TXT"
 fi
 
-for f in "$LCD35_XORG" "$LCD35_XORG_OFF" "$LCD35_TOUCH" "$LCD35_UDEV" "$LCD35_AUTOSTART"; do
+remove_dm_dropins
+for f in "$LCD35_XORG" "$LCD35_XORG_OFF" "$LCD35_TOUCH" "$LCD35_UDEV" "$LCD35_AUTOSTART" \
+         "$LCD35_PANEL" "$LCD35_DESKTOP" "$LCD35_POLKIT"; do
     if [ -e "$f" ]; then c_info "Borrando $f"; run rm -f "$f"; fi
 done
 if [ "$BORRAR_OVERLAY" = 1 ] && [ -n "$OVERLAYS_DIR" ] && [ -f "$OVERLAYS_DIR/mhs35.dtbo" ]; then
@@ -61,6 +63,9 @@ fi
 
 c_info "Borrando el comando lcd35"
 run rm -f "$LCD35_BIN"
+if [ -L "$LCD35_BIN_LINK" ] && [ "$(readlink "$LCD35_BIN_LINK")" = "$LCD35_BIN" ]; then
+    run rm -f "$LCD35_BIN_LINK"
+fi
 run rm -rf "$LCD35_LIB"
 run rm -f "$LCD35_STATE"
 run rmdir "$LCD35_ETC" 2>/dev/null || true

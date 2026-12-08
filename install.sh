@@ -147,6 +147,7 @@ if [ "$SOLO_KERNEL" = 0 ]; then
     done
     write_udev_rule
     write_xorg_conf
+    write_dm_dropin "$DM"
     write_touch_conf "$ROTATE"
     state_set ESCRITORIO lcd
 
@@ -168,6 +169,24 @@ run mkdir -p "$LCD35_LIB"
 run install -m 0644 "$SRC/lib/common.sh" "$LCD35_LIB/common.sh"
 run install -m 0755 "$SRC/tools/lcd35" "$LCD35_BIN"
 run install -m 0755 "$SRC/uninstall.sh" "$LCD35_LIB/uninstall.sh"
+if [ ! -e "$LCD35_BIN_LINK" ] || [ "$(readlink -f "$LCD35_BIN_LINK")" = "$LCD35_BIN" ]; then
+    run ln -sfn "$LCD35_BIN" "$LCD35_BIN_LINK"
+fi
+
+# 7) Panel gráfico (menú Configuración)
+if [ "$SOLO_KERNEL" = 0 ]; then
+    c_info "Instalando el panel gráfico 'Pantalla LCD 3,5\"'"
+    if ! command -v zenity >/dev/null 2>&1; then
+        run apt-get install -y zenity || c_warn "No se pudo instalar zenity; el panel no funcionará sin él."
+    fi
+    if ! command -v pkexec >/dev/null 2>&1; then
+        run apt-get install -y pkexec || run apt-get install -y policykit-1 || c_warn "Sin pkexec el panel no podrá hacer cambios que necesitan permisos."
+    fi
+    run install -m 0755 "$SRC/tools/lcd35-panel" "$LCD35_PANEL"
+    run install -m 0644 "$SRC/desktop/lcd35-panel.desktop" "$LCD35_DESKTOP"
+    run mkdir -p "$(dirname "$LCD35_POLKIT")"
+    run install -m 0644 "$SRC/desktop/io.github.andrestlm.lcd35.policy" "$LCD35_POLKIT"
+fi
 state_set INSTALADO "$(date -Iseconds)"
 
 echo

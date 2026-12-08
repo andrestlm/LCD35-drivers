@@ -1,0 +1,82 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# LCD35 drivers - https://github.com/andrestlm/LCD35-drivers
+# lcd35-panel - panel gráfico (zenity) para la pantalla 3,5"
+# Las acciones que necesitan permisos piden la contraseña con pkexec.
+
+LCD35=/usr/local/sbin/lcd35
+STATE=/etc/lcd35/estado.conf
+command -v zenity >/dev/null || { echo "Falta zenity: sudo apt install zenity" >&2; exit 1; }
+
+get() { sed -n "s/^$1=//p" "$STATE" 2>/dev/null | tail -n1; }
+# Ventanas pequeñas para que quepan en 480x320
+Z() { zenity --width=440 "$@" 2>/dev/null; }
+
+info()  { Z --info  --title="Pantalla LCD 3,5\"" --text="$1"; }
+error() { Z --error --title="Pantalla LCD 3,5\"" --text="$1"; }
+
+root_run() { # ejecuta lcd35 como root mostrando el resultado
+    local out
+    if out="$(pkexec "$LCD35" "$@" 2>&1)"; then
+        return 0
+    else
+        error "No se pudo completar:\n$(echo "$out" | sed 's/\x1b\[[0-9;]*m//g' | tail -n 5)"
+        return 1
+    fi
+}
+
+menu_rotar() {
+    local actual nueva
+    actual="$(get ROTACION)"
+    nueva="$(Z --list --radiolist --height=300 --title="Rotar pantalla" \
+        --text="Rotación actual: ${actual:-?}°\nLa imagen y el táctil giran juntos. Hace falta reiniciar." \
+        --column="" --column="Grados" --column="Orientación" \
+        "$([ "$actual" = 90 ] && echo TRUE || echo FALSE)"  90  "Horizontal" \
+        "$([ "$actual" = 270 ] && echo TRUE || echo FALSE)" 270 "Horizontal (al revés)" \
+        "$([ "$actual" = 0 ] && echo TRUE || echo FALSE)"   0   "Vertical" \
+        "$([ "$actual" = 180 ] && echo TRUE || echo FALSE)" 180 "Vertical (al revés)")" || return
+    [ -n "$nueva" ] || return
+    if Z --question --title="Rotar pantalla" --ok-label="Reiniciar ahora" --cancel-label="Más tarde" \
+         --text="Se va a girar a ${nueva}°.\n¿Reiniciar ahora para aplicarlo?"; then
+        root_run rotate "$nueva" --reiniciar
+    else
+        root_run rotate "$nueva" && info "Guardado. Se aplicará en el próximo reinicio."
+    fi
+}
+
+menu_timeout() {
+    local s
+    s="$(Z --list --radiolist --height=300 --title="Negro automático" \
+        --text="Poner la pantalla en negro tras un tiempo sin usarla:" \
+        --column="" --column="Segundos" --column="" \
+        FALSE 30 "30 segundos" TRUE 60 "1 minuto" FALSE 300 "5 minutos" \
+        FALSE 900 "15 minutos" FALSE 0 "Nunca")" || return
+    [ -n "$s" ] && root_run timeout "$s" && info "Hecho."
+}
+
+while true; do
+    esc="$(get ESCRITORIO)"
+    op="$(Z --list --height=310 --title="Pantalla LCD 3,5\"" \
+        --text="Rotación: $(get ROTACION)°   Salida: ${esc:-?}" \
+        --column="id" --column="Acción" --hide-column=1 --print-column=1 \
+        rotar   "Rotar pantalla…" \
+        negro   "Poner en negro ahora" \
+        timeout "Negro automático…" \
+        salida  "$([ "$esc" = hdmi ] && echo 'Usar la pantalla de 3,5"' || echo 'Usar HDMI en vez de esta pantalla')" \
+        calib   "Calibrar táctil" \
+        estado  "Ver estado")" || exit 0
+    case "$op" in
+        rotar)   menu_rotar ;;
+        negro)   "$LCD35" off >/dev/null 2>&1; exit 0 ;;
+        timeout) menu_timeout ;;
+        salida)
+            if [ "$esc" = hdmi ]; then
+                Z --question --text="El escritorio se reiniciará en la pantalla de 3,5\". ¿Seguir?" && root_run lcd
+            else
+                Z --question --text="El escritorio se reiniciará en HDMI. ¿Seguir?" && root_run hdmi
+            fi ;;
+        calib)   "$LCD35" calibrate 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | Z --text-info --height=280 --title="Calibración" ;;
+        estado)  "$LCD35" status 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | Z --text-info --height=300 --title="Estado" ;;
+        *) exit 0 ;;
+    esac
+done

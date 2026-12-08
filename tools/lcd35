@@ -9,13 +9,28 @@ for d in /usr/local/lib/lcd35 "$(dirname "$(readlink -f "$0")")/../lib"; do
     [ -f "$d/common.sh" ] && { . "$d/common.sh"; break; }
 done
 command -v detect_system >/dev/null || { echo "No encuentro common.sh" >&2; exit 1; }
+SELF="$(readlink -f "$0")"
+
+# Si una orden necesita permisos y no somos root, se vuelve a lanzar sola con
+# sudo (en terminal) o pkexec (desde el escritorio). Así basta con "lcd35 rotate 90".
+elevate() {
+    [ "$(id -u)" -eq 0 ] && return 0
+    if [ -t 0 ] || [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+        exec sudo "$SELF" "$@"
+    elif command -v pkexec >/dev/null 2>&1; then
+        exec pkexec "$SELF" "$@"
+    else
+        exec sudo "$SELF" "$@"
+    fi
+}
 
 usage() {
 cat <<'TXT'
 Uso: lcd35 <orden> [argumentos]
 
   status              Estado del driver, framebuffer, táctil y configuración
-  rotate 0|90|180|270 Gira la pantalla y el táctil (pide reiniciar)       [sudo]
+  rotate 0|90|180|270 [--reiniciar]
+                      Gira la pantalla y el táctil (hay que reiniciar)  [sudo]
   off                 Pone la pantalla en negro (ver nota sobre la luz)
   on                  Vuelve a mostrar la imagen
   timeout SEG         Pone en negro tras SEG segundos sin uso (0 = nunca) [sudo]
@@ -25,6 +40,9 @@ Uso: lcd35 <orden> [argumentos]
   calibrate           Calibra el táctil con xinput_calibrator (experimental)
   matrix "a b c d e f 0 0 1"  Fija a mano la matriz del táctil          [sudo]
   uninstall           Desinstala todo y restaura la configuración        [sudo]
+  panel               Abre el panel gráfico
+
+Las órdenes marcadas con [sudo] piden la contraseña solas si hace falta.
 
 Nota: esta pantalla no tiene la retroiluminación conectada a ningún GPIO,
 así que la luz no se puede apagar por software. "off" deja la imagen en negro.
@@ -67,12 +85,23 @@ cmd_status() {
     if grep -q "ADS7846" /proc/bus/input/devices 2>/dev/null; then c_ok "Táctil detectado como dispositivo de entrada"; else c_warn "Táctil no detectado"; fi
     [ -f "$LCD35_XORG" ] && c_ok "Xorg configurado para la pantalla ($LCD35_XORG)"
     [ -f "$LCD35_XORG_OFF" ] && c_info "Xorg en modo HDMI (configuración de la pantalla desactivada)"
-    if [ -n "${XDG_SESSION_TYPE:-}" ]; then echo "  Sesión actual: $XDG_SESSION_TYPE"; fi
+    if [ "$DM" != "ninguno" ]; then
+        if systemctl is-active --quiet "$DM"; then c_ok "Gestor gráfico $DM activo"; else c_warn "Gestor gráfico $DM NO activo (mira: journalctl -b -u $DM)"; fi
+        [ -f "$(dm_dropin_path "$DM")" ] && c_ok "$DM espera a la pantalla al arrancar" || c_warn "$DM no espera a la pantalla (reinstala para añadirlo)"
+    fi
+    if [ -r /var/log/Xorg.0.log ]; then
+        if grep -q '(EE)' /var/log/Xorg.0.log; then
+            c_warn "Errores en /var/log/Xorg.0.log:"
+            grep '(EE)' /var/log/Xorg.0.log | grep -v 'Unknown\|(WW)' | head -n 8 | sed 's/^/      /'
+        else
+            c_ok "Xorg sin errores (/var/log/Xorg.0.log)"
+        fi
+        grep -q 'fb_lcd35\|fbdev' /var/log/Xorg.0.log && c_ok "Xorg está usando el driver fbdev" || c_warn "Xorg no ha cargado fbdev (¿está usando HDMI?)"
+    fi
 }
 
 cmd_rotate() {
-    need_root
-    local rot="${1:-}"
+    local rot="${1:-}" reboot_now="${2:-}"
     case "$rot" in 0|90|180|270) ;; *) die "Uso: sudo lcd35 rotate 0|90|180|270" ;; esac
     detect_system
     [ -n "$CONFIG_TXT" ] || die "No encuentro config.txt"
@@ -82,7 +111,11 @@ cmd_rotate() {
     write_touch_conf "$rot"
     state_set ROTACION "$rot"
     c_ok "Rotación cambiada a $rot (pantalla y táctil)."
-    echo "   La rotación del driver se aplica al arrancar: sudo reboot"
+    if [ "$reboot_now" = "--reiniciar" ]; then
+        c_info "Reiniciando..."; sync; systemctl reboot
+    else
+        echo "   La rotación del driver se aplica al arrancar: sudo reboot"
+    fi
 }
 
 cmd_off() {
@@ -209,12 +242,16 @@ cmd_calibrate() {
         if (s==1) printf "0 %.4f %.4f %.4f 0 %.4f 0 0 1", sx, ox, sy, oy;
         else      printf "%.4f 0 %.4f 0 %.4f %.4f 0 0 1", sx, ox, sy, oy; }')"
     c_info "Matriz calculada: $m"
-    if [ "$(id -u)" -eq 0 ]; then cmd_matrix "$m"; else sudo "$LCD35_BIN" matrix "$m"; fi
+    if [ "$(id -u)" -eq 0 ]; then cmd_matrix "$m"; else "$SELF" matrix "$m"; fi
 }
 
 case "${1:-}" in
+    rotate|timeout|hdmi|lcd|test|matrix|uninstall) elevate "$@" ;;
+esac
+
+case "${1:-}" in
     status|"") cmd_status ;;
-    rotate)    cmd_rotate "${2:-}" ;;
+    rotate)    cmd_rotate "${2:-}" "${3:-}" ;;
     off)       cmd_off ;;
     on)        cmd_on ;;
     timeout)   cmd_timeout "${2:-}" ;;
@@ -223,7 +260,8 @@ case "${1:-}" in
     test)      cmd_test ;;
     matrix)    cmd_matrix "${2:-}" ;;
     calibrate) cmd_calibrate ;;
-    uninstall) need_root; exec /usr/local/lib/lcd35/uninstall.sh "${@:2}" ;;
+    panel)     exec lcd35-panel ;;
+    uninstall) exec /usr/local/lib/lcd35/uninstall.sh "${@:2}" ;;
     -h|--help|help) usage ;;
     *) usage; exit 1 ;;
 esac

@@ -1,5 +1,12 @@
 # Cambios
 
+## 1.1.0 - 2026-12-08
+- Arreglado: `sudo lcd35` daba "command not found" en Kali (enlace en `/usr/bin`).
+- Las órdenes que necesitan permisos piden la contraseña solas (sudo o pkexec).
+- El gestor gráfico espera a que aparezca la pantalla antes de arrancar Xorg.
+- Panel gráfico "Pantalla LCD 3,5\"" en el menú Configuración (zenity + polkit).
+- `lcd35 rotate N --reiniciar`; `lcd35 status` muestra estado de lightdm y errores de Xorg.
+
 ## 1.0.0 - 2026-12-08
 - Primera versión.
 - Instalador y desinstalador reversibles para Raspberry Pi OS y Kali Linux (Pi 5).

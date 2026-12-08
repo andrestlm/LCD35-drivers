@@ -5,7 +5,7 @@
 # Pantalla 3,5" SPI ILI9486 + XPT2046 (MHS35) en Raspberry Pi (probado para Pi 5)
 # Sistemas: Raspberry Pi OS (Bookworm/Trixie) y Kali Linux ARM.
 
-LCD35_VERSION="1.0.0"
+LCD35_VERSION="1.1.0"
 LCD35_ETC="/etc/lcd35"
 LCD35_STATE="$LCD35_ETC/estado.conf"
 LCD35_BACKUPS="/var/backups/lcd35"
@@ -17,6 +17,11 @@ LCD35_TOUCH="/etc/X11/xorg.conf.d/99-lcd35-touch.conf"
 LCD35_UDEV="/etc/udev/rules.d/99-lcd35.rules"
 LCD35_AUTOSTART="/etc/xdg/autostart/lcd35-blank.desktop"
 LCD35_BIN="/usr/local/sbin/lcd35"
+# Enlace en /usr/bin: sudo en Kali no busca en /usr/local/sbin (secure_path)
+LCD35_BIN_LINK="/usr/bin/lcd35"
+LCD35_PANEL="/usr/local/bin/lcd35-panel"
+LCD35_DESKTOP="/usr/share/applications/lcd35-panel.desktop"
+LCD35_POLKIT="/usr/share/polkit-1/actions/io.github.andrestlm.lcd35.policy"
 LCD35_LIB="/usr/local/lib/lcd35"
 LCD35_FBLINK="/dev/fb_lcd35"
 
@@ -279,8 +284,38 @@ write_udev_rule() {
     fi
     cat > "$LCD35_UDEV" <<'RULE'
 # Generado por lcd35: nombre fijo para el framebuffer de la pantalla SPI
-SUBSYSTEM=="graphics", KERNEL=="fb[0-9]*", ATTR{name}=="fb_ili9486", SYMLINK+="fb_lcd35", GROUP="video", MODE="0660"
+SUBSYSTEM=="graphics", KERNEL=="fb[0-9]*", ATTR{name}=="fb_ili9486", SYMLINK+="fb_lcd35", GROUP="video", MODE="0660", TAG+="systemd"
 RULE
+}
+
+# El driver de la pantalla es un módulo que se carga durante el arranque y a
+# veces el escritorio (lightdm) arranca antes: Xorg no encuentra /dev/fb_lcd35
+# y la pantalla se queda en negro. Este "drop-in" hace que el gestor gráfico
+# espere hasta 15 s a que aparezca la pantalla (si no aparece, arranca igual).
+dm_dropin_path() { # gestor
+    echo "/etc/systemd/system/$1.service.d/lcd35.conf"
+}
+write_dm_dropin() { # gestor
+    local dm="$1" f
+    [ -n "$dm" ] && [ "$dm" != "ninguno" ] || return 0
+    f="$(dm_dropin_path "$dm")"
+    if [ "$DRY_RUN" = "1" ]; then echo "   (simulación) escribir $f"; return; fi
+    mkdir -p "$(dirname "$f")"
+    cat > "$f" <<'UNIT'
+# Generado por lcd35: esperar a la pantalla SPI antes de arrancar el escritorio
+[Service]
+ExecStartPre=-/bin/sh -c 'i=0; while [ ! -e /dev/fb_lcd35 ] && [ $$i -lt 30 ]; do sleep 0.5; i=$$((i+1)); done'
+UNIT
+    systemctl daemon-reload 2>/dev/null || true
+}
+remove_dm_dropins() {
+    local f
+    for f in /etc/systemd/system/*.service.d/lcd35.conf; do
+        [ -f "$f" ] || continue
+        run rm -f "$f"
+        run rmdir "$(dirname "$f")" 2>/dev/null || true
+    done
+    [ "$DRY_RUN" = "1" ] || systemctl daemon-reload 2>/dev/null || true
 }
 
 # Devuelve /dev/fbN de la pantalla (vacío si no está cargada)

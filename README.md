@@ -55,6 +55,8 @@ LCD35-drivers/
 ├── install.sh              instalador
 ├── uninstall.sh            desinstalador
 ├── tools/lcd35             comando de gestión (se instala en /usr/local/sbin)
+├── tools/lcd35-panel       panel gráfico (menú Configuración)
+├── desktop/                entrada de menú y permiso polkit del panel
 ├── lib/common.sh           funciones compartidas
 └── docs/
     └── overlay-mhs35.md    qué describe el overlay (pines, parámetros)
@@ -135,23 +137,40 @@ Opciones del instalador:
 ### 4. Comprobar
 
 ```bash
-lcd35 status         # módulos, framebuffer, táctil, config.txt...
-sudo lcd35 test      # pinta "nieve" de colores 3 segundos
+lcd35 status         # módulos, framebuffer, táctil, escritorio, errores de Xorg...
+lcd35 test           # pinta "nieve" de colores 3 segundos
 ```
 
+## Panel gráfico
+
+El instalador añade **"Pantalla LCD 3,5\""** al menú de aplicaciones, dentro de
+**Configuración** (en Kali/Xfce también aparece en el *Gestor de
+configuración*). Desde ahí puedes rotar (te ofrece reiniciar), poner en negro,
+programar el negro automático, cambiar entre HDMI y la pantalla, calibrar el
+táctil y ver el estado. Lo que necesita permisos te pide la contraseña con una
+ventana. También se abre con `lcd35 panel`.
+
 ## Uso diario: el comando `lcd35`
+
+No hace falta escribir `sudo`: las órdenes que lo necesitan piden la contraseña
+solas.
 
 | Orden | Qué hace |
 |---|---|
 | `lcd35 status` | Diagnóstico completo |
-| `sudo lcd35 rotate 0\|90\|180\|270` | Gira imagen **y** táctil (reiniciar después) |
+| `lcd35 rotate 0\|90\|180\|270 [--reiniciar]` | Gira imagen **y** táctil; se aplica al reiniciar |
 | `lcd35 off` / `lcd35 on` | Pone la pantalla en negro / la recupera |
-| `sudo lcd35 timeout 60` | Negro automático tras 60 s sin uso (`0` = nunca) |
-| `sudo lcd35 hdmi` | El escritorio vuelve a salir por HDMI |
-| `sudo lcd35 lcd` | El escritorio vuelve a la pantalla de 3,5" |
+| `lcd35 timeout 60` | Negro automático tras 60 s sin uso (`0` = nunca) |
+| `lcd35 hdmi` | El escritorio vuelve a salir por HDMI |
+| `lcd35 lcd` | El escritorio vuelve a la pantalla de 3,5" |
 | `lcd35 calibrate` | Calibrar el táctil con `xinput_calibrator` (experimental) |
-| `sudo lcd35 matrix "a b c d e f 0 0 1"` | Matriz de táctil a mano |
-| `sudo lcd35 uninstall` | Desinstala todo |
+| `lcd35 matrix "a b c d e f 0 0 1"` | Matriz de táctil a mano |
+| `lcd35 uninstall` | Desinstala todo |
+
+| `lcd35 panel` | Abre el panel gráfico |
+
+**¿Por qué rotar necesita reiniciar?** El driver de la pantalla fija la
+orientación al cargarse durante el arranque y no permite cambiarla en caliente.
 
 Rotaciones: `90` y `270` son horizontales (480×320), `0` y `180` verticales
 (320×480). Las matrices del táctil para cada rotación se han calculado a partir
@@ -168,8 +187,8 @@ Lo que sí se puede hacer:
 
 - `lcd35 off` → la imagen se queda **en negro** (con la luz encendida). Se
   recupera tocando la pantalla, con el ratón o con `lcd35 on`.
-- `sudo lcd35 timeout N` → lo mismo pero automático tras N segundos.
-- `sudo lcd35 hdmi` → el escritorio sale por HDMI y la pantalla deja de usarse.
+- `lcd35 timeout N` → lo mismo pero automático tras N segundos.
+- `lcd35 hdmi` → el escritorio sale por HDMI y la pantalla deja de usarse.
 - Para que la pantalla quede **apagada del todo** hay que quitarle la corriente
   (desconectarla con la Pi apagada) o hacer una modificación de hardware
   (un transistor en la línea del LED controlado por un GPIO libre).
@@ -184,7 +203,9 @@ Lo que sí se puede hacer:
    también crea un framebuffer, así que el de la pantalla puede ser `fb0` o
    `fb1` según el arranque. La regla crea siempre el enlace `/dev/fb_lcd35`.
 4. **Xorg** (`/etc/X11/xorg.conf.d/99-lcd35.conf`): el escritorio usa el driver
-   `fbdev` sobre `/dev/fb_lcd35`.
+   `fbdev` sobre `/dev/fb_lcd35`. Como el driver se carga durante el arranque,
+   un *drop-in* de systemd hace que el gestor gráfico (lightdm) espere hasta
+   15 s a que aparezca la pantalla.
 5. **Táctil** (`/etc/X11/xorg.conf.d/99-lcd35-touch.conf`): matriz de
    calibración de `libinput` según la rotación.
 6. **Wayland vs X11**: los escritorios Wayland (labwc/Wayfire, por defecto en
@@ -203,7 +224,7 @@ Lo que sí se puede hacer:
 ## Desinstalar
 
 ```bash
-sudo lcd35 uninstall          # o: sudo bash uninstall.sh
+lcd35 uninstall               # o: sudo bash uninstall.sh
 sudo reboot
 ```
 
@@ -216,11 +237,13 @@ ficheros de Xorg/udev y el comando `lcd35`. Las copias de seguridad de
 
 | Síntoma | Qué mirar |
 |---|---|
+| Pantalla en negro tras reiniciar (pero `lcd35 status` OK) | Prueba `lcd35 test`: si ves nieve, el hardware va bien y el problema es el escritorio. Mira `journalctl -b -u lightdm` y `grep EE /var/log/Xorg.0.log`. Prueba `sudo systemctl restart lightdm` |
+| `sudo: lcd35: command not found` | Versión antigua: reinstala (ahora hay enlace en `/usr/bin`) o usa `lcd35` sin sudo |
 | Pantalla blanca | El overlay no se cargó: `lcd35 status`, `dmesg \| grep -i -E 'fbtft\|ili9486\|spi'` |
 | Imagen con basura o parpadeos | Baja la velocidad: `sudo bash install.sh -y -s 32000000` |
-| El táctil va al revés | `sudo lcd35 rotate` con la misma rotación, o `lcd35 calibrate` |
+| El táctil va al revés | `lcd35 rotate` con la misma rotación, o `lcd35 calibrate` |
 | El escritorio sale en HDMI | ¿Sesión Wayland? `echo $XDG_SESSION_TYPE` debe decir `x11` |
-| No arranca el escritorio | Por SSH: `sudo lcd35 hdmi` y revisa `/var/log/Xorg.0.log` |
+| No arranca el escritorio | Por SSH: `lcd35 hdmi` y revisa `/var/log/Xorg.0.log` |
 | Módulo `fb_ili9486` no existe | El kernel no trae fbtft: en Kali usa el kernel de Raspberry Pi (`kalipi-kernel` o `linux-image-rpi-2712`) |
 
 ## Contribuir

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>LCD35 drivers</vendor>
+  <vendor_url>https://github.com/andrestlm/LCD35-drivers</vendor_url>
+  <action id="io.github.andrestlm.lcd35">
+    <description>Configure the 3.5" LCD screen</description>
+    <description xml:lang="es">Configurar la pantalla LCD de 3,5"</description>
+    <message>Authentication is required to change the 3.5" screen settings</message>
+    <message xml:lang="es">Hace falta tu contraseña para cambiar la configuración de la pantalla de 3,5"</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/sbin/lcd35</annotate>
+  </action>
+</policyconfig>
