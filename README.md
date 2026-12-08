@@ -203,7 +203,8 @@ Lo que sí se puede hacer:
    también crea un framebuffer, así que el de la pantalla puede ser `fb0` o
    `fb1` según el arranque. La regla crea siempre el enlace `/dev/fb_lcd35`.
 4. **Xorg** (`/etc/X11/xorg.conf.d/99-lcd35.conf`): el escritorio usa el driver
-   `fbdev` sobre `/dev/fb_lcd35`. Como el driver se carga durante el arranque,
+   `fbdev` sobre el `/dev/fbN` real de la pantalla (el driver fbdev de Xorg no
+   acepta enlaces como `/dev/fb_lcd35`). Se actualiza solo en cada arranque. Como el driver se carga durante el arranque,
    un *drop-in* de systemd hace que el gestor gráfico (lightdm) espere hasta
    15 s a que aparezca la pantalla.
 5. **Táctil** (`/etc/X11/xorg.conf.d/99-lcd35-touch.conf`): matriz de

@@ -5,7 +5,7 @@
 # Pantalla 3,5" SPI ILI9486 + XPT2046 (MHS35) en Raspberry Pi (probado para Pi 5)
 # Sistemas: Raspberry Pi OS (Bookworm/Trixie) y Kali Linux ARM.
 
-LCD35_VERSION="1.1.0"
+LCD35_VERSION="1.1.1"
 LCD35_ETC="/etc/lcd35"
 LCD35_STATE="$LCD35_ETC/estado.conf"
 LCD35_BACKUPS="/var/backups/lcd35"
@@ -248,21 +248,30 @@ CONF
 }
 
 # ---------- Xorg en la pantalla SPI ----------
-write_xorg_conf() {
+# OJO: el driver fbdev de Xorg NO acepta enlaces como /dev/fb_lcd35 (busca
+# /sys/class/graphics/<nombre> y falla con "No devices detected"). Por eso se
+# escribe el /dev/fbN real, y se actualiza en cada arranque (lcd35 sync-xorg,
+# lanzado por el drop-in del gestor gráfico) por si cambia de número.
+write_xorg_conf() { # [fichero destino]
+    local dst="${1:-$LCD35_XORG}" fb
+    fb="$(find_lcd_fb || true)"
+    if [ -z "$fb" ]; then
+        if [ -e "$LCD35_FBLINK" ]; then fb="$(readlink -f "$LCD35_FBLINK")"; else fb="/dev/fb0"; fi
+    fi
     if [ "$DRY_RUN" = "1" ]; then
-        echo "   (simulación) escribir $LCD35_XORG (Xorg -> $LCD35_FBLINK)"; return
+        echo "   (simulación) escribir $dst (Xorg -> $fb)"; return
     fi
     mkdir -p /etc/X11/xorg.conf.d
-    cat > "$LCD35_XORG" <<CONF
+    cat > "$dst" <<CONF
 # Generado por lcd35 $LCD35_VERSION
 # Hace que el escritorio X11 salga por la pantalla SPI de 3,5".
-# $LCD35_FBLINK es un enlace que crea la regla udev $LCD35_UDEV
-# apuntando al framebuffer del driver fb_ili9486 (fb0, fb1... según arranque).
-# Para volver a HDMI: sudo lcd35 hdmi
+# $fb es el framebuffer del driver fb_ili9486; se actualiza solo en cada
+# arranque (lcd35 sync-xorg) por si cambia de número.
+# Para volver a HDMI: lcd35 hdmi
 Section "Device"
         Identifier      "lcd35"
         Driver          "fbdev"
-        Option          "fbdev" "$LCD35_FBLINK"
+        Option          "fbdev" "$fb"
         Option          "SwapbuffersWait" "true"
 EndSection
 
@@ -305,6 +314,7 @@ write_dm_dropin() { # gestor
 # Generado por lcd35: esperar a la pantalla SPI antes de arrancar el escritorio
 [Service]
 ExecStartPre=-/bin/sh -c 'i=0; while [ ! -e /dev/fb_lcd35 ] && [ $$i -lt 30 ]; do sleep 0.5; i=$$((i+1)); done'
+ExecStartPre=-/usr/local/sbin/lcd35 sync-xorg
 UNIT
     systemctl daemon-reload 2>/dev/null || true
 }

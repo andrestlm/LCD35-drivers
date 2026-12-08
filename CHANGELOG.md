@@ -1,5 +1,10 @@
 # Cambios
 
+## 1.1.1 - 2026-12-08
+- Arreglado: Xorg fallaba con "No devices detected" porque el driver fbdev no
+  acepta el enlace `/dev/fb_lcd35`. Ahora se usa el `/dev/fbN` real y se
+  actualiza en cada arranque (`lcd35 sync-xorg`).
+
 ## 1.1.0 - 2026-12-08
 - Arreglado: `sudo lcd35` daba "command not found" en Kali (enlace en `/usr/bin`).
 - Las órdenes que necesitan permisos piden la contraseña solas (sudo o pkexec).

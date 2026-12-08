@@ -83,7 +83,14 @@ cmd_status() {
     fi
     [ -e "$LCD35_FBLINK" ] && c_ok "Enlace $LCD35_FBLINK -> $(readlink -f "$LCD35_FBLINK")"
     if grep -q "ADS7846" /proc/bus/input/devices 2>/dev/null; then c_ok "Táctil detectado como dispositivo de entrada"; else c_warn "Táctil no detectado"; fi
-    [ -f "$LCD35_XORG" ] && c_ok "Xorg configurado para la pantalla ($LCD35_XORG)"
+    if [ -f "$LCD35_XORG" ]; then
+        local xfb; xfb="$(sed -n 's/.*"fbdev"[[:space:]]*"\([^"]*\)".*/\1/p' "$LCD35_XORG")"
+        if [ -n "$fb" ] && [ "$xfb" != "$fb" ]; then
+            c_warn "Xorg apunta a $xfb pero la pantalla es $fb (arregla: lcd35 sync-xorg)"
+        else
+            c_ok "Xorg configurado para la pantalla ($LCD35_XORG -> $xfb)"
+        fi
+    fi
     [ -f "$LCD35_XORG_OFF" ] && c_info "Xorg en modo HDMI (configuración de la pantalla desactivada)"
     if [ "$DM" != "ninguno" ]; then
         if systemctl is-active --quiet "$DM"; then c_ok "Gestor gráfico $DM activo"; else c_warn "Gestor gráfico $DM NO activo (mira: journalctl -b -u $DM)"; fi
@@ -191,6 +198,7 @@ cmd_lcd() {
     need_root
     if [ -f "$LCD35_XORG_OFF" ]; then
         mv -f "$LCD35_XORG_OFF" "$LCD35_XORG"
+        cmd_sync_xorg
     elif [ ! -f "$LCD35_XORG" ]; then
         write_udev_rule; write_xorg_conf
         [ -f "$LCD35_TOUCH" ] || write_touch_conf "$(state_get ROTACION || echo 90)"
@@ -198,6 +206,18 @@ cmd_lcd() {
     state_set ESCRITORIO lcd
     c_ok "El escritorio saldrá por la pantalla de 3,5\"."
     restart_dm
+}
+
+# Uso interno (arranque): pone en la config de Xorg el /dev/fbN real
+cmd_sync_xorg() {
+    need_root
+    local fb; fb="$(find_lcd_fb)" || exit 0
+    if [ -f "$LCD35_XORG" ] && ! grep -qF "\"$fb\"" "$LCD35_XORG"; then
+        write_xorg_conf "$LCD35_XORG"
+    elif [ -f "$LCD35_XORG_OFF" ] && ! grep -qF "\"$fb\"" "$LCD35_XORG_OFF"; then
+        write_xorg_conf "$LCD35_XORG_OFF"
+    fi
+    return 0
 }
 
 cmd_test() {
@@ -246,7 +266,7 @@ cmd_calibrate() {
 }
 
 case "${1:-}" in
-    rotate|timeout|hdmi|lcd|test|matrix|uninstall) elevate "$@" ;;
+    rotate|timeout|hdmi|lcd|test|matrix|uninstall|sync-xorg) elevate "$@" ;;
 esac
 
 case "${1:-}" in
@@ -258,6 +278,7 @@ case "${1:-}" in
     hdmi)      cmd_hdmi ;;
     lcd)       cmd_lcd ;;
     test)      cmd_test ;;
+    sync-xorg) cmd_sync_xorg ;;
     matrix)    cmd_matrix "${2:-}" ;;
     calibrate) cmd_calibrate ;;
     panel)     exec lcd35-panel ;;
